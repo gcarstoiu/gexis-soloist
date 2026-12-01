@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Spotify Soloist as a Gexis Player catalogue plugin (Gexis ADR-0190): the
+# adapter, which fetches Spotify's build, runs a private PipeWire and runs
+# Soloist as its children (src/gexis_soloist/main.py).
+here=$(dirname "$(readlink -f "$0")")
+PYTHONPATH="$here/src" exec /usr/bin/python3 -m gexis_soloist.main

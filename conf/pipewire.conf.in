@@ -1,0 +1,57 @@
+# The plugin's own PipeWire (Gexis ADR-0190 C2): one ALSA sink on the
+# player's output, nothing else. Written at each start from this template;
+# @OUTPUT@ is the ALSA device (the player's `output`).
+context.properties = {
+    core.daemon = true
+    core.name   = pipewire-0
+    default.clock.rate          = 44100
+    default.clock.allowed-rates = [ 44100 48000 ]
+    settings.check-quantum = true
+    settings.check-rate    = true
+    link.max-buffers       = 16
+    mem.allow-mlock        = false
+    log.level              = 2
+}
+context.spa-libs = {
+    audio.convert.* = audioconvert/libspa-audioconvert
+    audio.adapt     = audioconvert/libspa-audioconvert
+    api.alsa.*      = alsa/libspa-alsa
+    support.*       = support/libspa-support
+}
+context.modules = [
+    { name = libpipewire-module-protocol-native }
+    { name = libpipewire-module-metadata }
+    { name = libpipewire-module-spa-node-factory }
+    { name = libpipewire-module-client-node }
+    { name = libpipewire-module-access args = { } }
+    { name = libpipewire-module-adapter }
+    { name = libpipewire-module-link-factory }
+]
+context.objects = [
+    { factory = metadata args = { metadata.name = default } }
+    { factory = spa-node-factory
+      args = { factory.name = support.node.driver node.name = Dummy-Driver
+               node.group = pipewire.dummy priority.driver = 20000 } }
+    { factory = spa-node-factory
+      args = { factory.name = support.node.driver node.name = Freewheel-Driver
+               priority.driver = 19000 node.group = pipewire.freewheel node.freewheel = true } }
+    # 32-bit to the device, as Finding 161 measured it bit-exact; no dither;
+    # the device let go 1 s after the music stops, so another source can open it.
+    { factory = adapter
+      args = {
+          factory.name     = api.alsa.pcm.sink
+          node.name        = soloist_out
+          node.description = "Gexis output"
+          media.class      = Audio/Sink
+          api.alsa.path    = "@OUTPUT@"
+          audio.format     = "S32LE"
+          audio.channels   = 2
+          audio.position   = [ FL FR ]
+          dither.method    = none
+          dither.noise     = 0
+          session.suspend-timeout-seconds = 1
+          priority.driver  = 1000
+          priority.session = 1000
+      }
+    }
+]

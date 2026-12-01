@@ -1,0 +1,108 @@
+# The bridge between Soloist's events and the core. Made-up names only.
+import asyncio
+
+import pytest
+
+from gexis_soloist import main
+from gexis_soloist.main import Bridge, metadata_of
+
+STATE = {
+    "type": "playback_state", "status": "playing",
+    "item": {"uri": "spotify:track:x", "entity_type": "track", "decorations": {
+        "identity": {"name": "A Song"},
+        "visual_identity": {"cover": [{"url": "https://i/s", "size": "small"}, {"url": "https://i/l", "size": "large"}]},
+        "parent": {"entity": {"uri": "spotify:album:y", "decorations": {"identity": {"name": "An Album"}}}},
+        "creators": [{"entity": {"decorations": {"identity": {"name": "One"}}}},
+                     {"entity": {"decorations": {"identity": {"name": "Two"}}}}],
+        "playback": {"duration_ms": 200400}}},
+    "position": {"position_ms": 10400, "speed": 1},
+    "options": {"shuffle": False, "repeat": "context"},
+    "volume": 40, "is_active": True,
+}
+
+
+def test_metadata_from_a_playback_state():
+    m = metadata_of(STATE)
+    assert m == {"track_id": "spotify:track:x", "title": "A Song", "artist": "One, Two", "album": "An Album",
+                 "artwork": "https://i/l", "artwork_small": "https://i/s", "duration": 200, "position": 10,
+                 "transport": "playing", "source_type": "stream", "shuffle": False, "repeat": "all"}
+    assert metadata_of({"type": "playback_state"})["transport"] == "stopped"
+
+
+class FakeCore:
+    def __init__(self):
+        self.sent = []
+
+    async def event(self, t, **fields):
+        self.sent.append((t, fields))
+
+
+class FakeSoloist:
+    def __init__(self):
+        self.calls = []
+
+    async def ctl(self, *args):
+        self.calls.append(args)
+        return True
+
+
+async def test_playing_acquires_once_and_moving_away_releases():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    await bridge.on_event({"type": "playback_state", **STATE})
+    await bridge.on_event({"type": "playback_changed", "status": "paused"})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    kinds = [t for t, _ in bridge.core.sent]
+    assert kinds.count("acquire") == 1, "paused is not released, so playing again is not a new acquisition"
+    await bridge.on_event({"type": "device_changed", "is_active": False})
+    assert bridge.core.sent[-1] == ("release", {})
+
+
+async def test_the_apps_leftover_level_is_held_back_until_the_core_hands_one():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    await bridge.on_event({"type": "volume_changed", "volume": 90})
+    assert ("volume", {"value": 90, "steps": 100}) not in bridge.core.sent
+    await bridge.command("set_volume", {"value": 31, "steps": 100})
+    assert bridge.soloist.calls[-1] == ("volume", "31")
+    await bridge.on_event({"type": "volume_changed", "volume": 45})
+    assert bridge.core.sent[-1] == ("volume", {"value": 45, "steps": 100})
+
+
+async def test_the_cores_commands_become_soloists():
+    bridge = Bridge()
+    bridge.soloist = FakeSoloist()
+    await bridge.command("transport", {"command": "previous"})
+    await bridge.command("transport", {"command": "seek", "argument": 12.5})
+    await bridge.command("transport", {"command": "repeat", "argument": "one"})
+    await bridge.command("transport", {"command": "shuffle", "argument": True})
+    await bridge.command("activate", {})
+    await bridge.command("release", {})
+    assert bridge.soloist.calls == [("prev",), ("seek", "12500"), ("repeat", "track"), ("shuffle", "on"),
+                                    ("activate",), ("play",), ("pause",)]
+    with pytest.raises(ValueError):
+        await bridge.command("transport", {"command": "eject"})
+
+
+async def test_the_announcement_is_the_zeroconf_port_and_withdrawn_when_gone():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    await bridge.announce(52749, "/zc")
+    assert bridge.core.sent[-1] == ("announce", {"services": [
+        {"type": "_spotify-connect._tcp", "port": 52749, "txt": {"VERSION": "1.0", "CPath": "/zc"}}]})
+    await bridge.announce(None)
+    assert bridge.core.sent[-1] == ("announce", {"services": []})
+
+
+async def test_a_reconnect_says_everything_again():
+    bridge = Bridge()
+    await bridge.set_available(True)
+    await bridge.set_key_row("done", main.KEY_ACCEPTED)
+    await bridge.announce(1234)
+    bridge.core = FakeCore()
+    await bridge.say_all()
+    kinds = [t for t, _ in bridge.core.sent]
+    assert kinds == ["available", "row", "announce"]

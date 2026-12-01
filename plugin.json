@@ -1,0 +1,38 @@
+{
+  "id": "soloist",
+  "name": "Spotify Soloist",
+  "kind": "renderer",
+  "version": "0.1.0",
+  "run": "run",
+  "software": "Spotify Soloist",
+  "replaces": "spotify",
+  "summary": "Spotify's own receiver: play from the Spotify app on your phone, lossless where your account has it.",
+  "label": "Spotify Active",
+  "accent": "#8fd9a8",
+  "status": "Listening",
+  "settings": [
+    {
+      "key": "key",
+      "type": "text",
+      "label": "Spotify key",
+      "marks": "N",
+      "note": "Spotify asks everyone for a key of their own. Sign in to Spotify's developer site with a Premium account, generate an API key and paste it here.",
+      "links": [{"label": "Get a key", "url": "https://developer.spotify.com/dashboard/soloist"}],
+      "secret": true,
+      "placeholder": "Paste your key",
+      "pattern": "^\\S{1,4096}$",
+      "invalid": "A Spotify key is one line with no spaces.",
+      "default": null,
+      "env": "SOLOIST_API_KEY"
+    },
+    {
+      "key": "crash_reports",
+      "type": "toggle",
+      "label": "Send crash reports to Spotify",
+      "marks": "N",
+      "note": "If Spotify Soloist crashes, it can send Spotify a copy of its memory, which may hold your sign-in and what was playing. Off, nothing is sent.",
+      "default": false,
+      "env": "SOLOIST_CRASH_REPORTS"
+    }
+  ]
+}

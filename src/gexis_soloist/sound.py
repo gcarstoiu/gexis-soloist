@@ -1,0 +1,125 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""**The plugin's own PipeWire** (Gexis ADR-0190 C2).
+
+Spotify Soloist plays only into PipeWire or PulseAudio, and the player has
+neither. The package carries PipeWire and WirePlumber (`pw/`, built by
+`bundle-pipewire.sh` from pinned Raspberry Pi OS and Debian packages), and
+this starts them for the plugin alone: a runtime folder in the plugin's
+private `/tmp`, one ALSA sink on the player's `output`, no device monitors,
+no D-Bus. Proven bit-exact in the plugin's sandbox (Gexis Finding 161, P1).
+
+`SOLOIST_OUTPUT` names another ALSA device instead of `output`, for silent
+tests on a player (a loopback); it is not a setting.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import shutil
+from pathlib import Path
+
+logger = logging.getLogger("gexis_soloist.sound")
+
+PACKAGE = Path(__file__).resolve().parents[2]
+BUNDLE = PACKAGE / "pw"
+CONF = PACKAGE / "conf"
+OUTPUT = "output"
+SINK = "soloist_out"
+
+
+def runtime() -> Path:
+    return Path(os.environ.get("SOLOIST_RUNTIME") or "/tmp/gexis-soloist")
+
+
+def render(run: Path, output: str, bundle: Path = BUNDLE, conf: Path = CONF) -> None:
+    """The configuration for this start, written into the runtime folder."""
+    pw = run / "conf" / "pipewire"
+    wp = run / "conf" / "wireplumber"
+    (pw / "client.conf.d").mkdir(parents=True, exist_ok=True)
+    (wp / "wireplumber.conf.d").mkdir(parents=True, exist_ok=True)
+    (run / "state").mkdir(exist_ok=True)
+    if any(c in output for c in '"\n\\'):
+        raise ValueError("not an ALSA device name")
+    (pw / "pipewire.conf").write_text((conf / "pipewire.conf.in").read_text().replace("@OUTPUT@", output))
+    shutil.copyfile(bundle / "share/pipewire/client.conf", pw / "client.conf")
+    shutil.copyfile(conf / "client.conf.d-fixed-volume.conf", pw / "client.conf.d/50-fixed-volume.conf")
+    shutil.copyfile(bundle / "share/wireplumber/wireplumber.conf", wp / "wireplumber.conf")
+    shutil.copyfile(conf / "wireplumber.conf.d-soloist.conf", wp / "wireplumber.conf.d/50-soloist.conf")
+
+
+def environment(run: Path, bundle: Path = BUNDLE, base: dict | None = None) -> dict[str, str]:
+    """What PipeWire, WirePlumber and Soloist (a PipeWire client) run with:
+    the bundle's libraries and modules, this start's configuration."""
+    env = dict(base if base is not None else os.environ)
+    lib = bundle / "lib"
+    env.update({
+        "XDG_RUNTIME_DIR": str(run),
+        "PIPEWIRE_RUNTIME_DIR": str(run),
+        "PIPEWIRE_CONFIG_DIR": str(run / "conf/pipewire"),
+        "LD_LIBRARY_PATH": str(lib),
+        "SPA_PLUGIN_DIR": str(lib / "spa-0.2"),
+        "PIPEWIRE_MODULE_DIR": str(lib / "pipewire-0.3"),
+        "WIREPLUMBER_MODULE_DIR": str(lib / "wireplumber-0.5"),
+        "WIREPLUMBER_CONFIG_DIR": str(run / "conf/wireplumber"),
+        "WIREPLUMBER_DATA_DIR": str(bundle / "share/wireplumber"),
+        "XDG_STATE_HOME": str(run / "state"),
+        "XDG_CONFIG_HOME": str(run / "xdg"),
+    })
+    return env
+
+
+class Sound:
+    """PipeWire and WirePlumber, started and stopped together."""
+
+    def __init__(self, bundle: Path = BUNDLE, conf: Path = CONF) -> None:
+        self.bundle = bundle
+        self.conf = conf
+        self.run = runtime()
+        self.env: dict[str, str] = {}
+        self._procs: list[asyncio.subprocess.Process] = []
+
+    async def start(self) -> None:
+        output = os.environ.get("SOLOIST_OUTPUT") or OUTPUT
+        self.run.mkdir(mode=0o700, parents=True, exist_ok=True)
+        for stale in ("pipewire-0", "pipewire-0.lock", "pipewire-0-manager", "pipewire-0-manager.lock"):
+            (self.run / stale).unlink(missing_ok=True)
+        render(self.run, output, self.bundle, self.conf)
+        self.env = environment(self.run, self.bundle)
+        pipewire = await asyncio.create_subprocess_exec(
+            str(self.bundle / "bin/pipewire"), env=self.env, stdin=asyncio.subprocess.DEVNULL)
+        self._procs.append(pipewire)
+        for _ in range(100):
+            if (self.run / "pipewire-0").exists():
+                break
+            if pipewire.returncode is not None:
+                raise RuntimeError(f"PipeWire ended at its start ({pipewire.returncode})")
+            await asyncio.sleep(0.05)
+        else:
+            raise RuntimeError("PipeWire did not open its socket")
+        wireplumber = await asyncio.create_subprocess_exec(
+            str(self.bundle / "bin/wireplumber"), env=self.env, stdin=asyncio.subprocess.DEVNULL)
+        self._procs.append(wireplumber)
+        await asyncio.sleep(1.0)
+        if wireplumber.returncode is not None:
+            raise RuntimeError(f"WirePlumber ended at its start ({wireplumber.returncode})")
+        logger.info("PipeWire and WirePlumber up, playing to %s", output)
+
+    def ended(self) -> int | None:
+        """The exit code of the first of the two that ended, or None."""
+        for proc in self._procs:
+            if proc.returncode is not None:
+                return proc.returncode
+        return None
+
+    async def stop(self) -> None:
+        for proc in reversed(self._procs):
+            if proc.returncode is None:
+                proc.terminate()
+        for proc in reversed(self._procs):
+            try:
+                await asyncio.wait_for(proc.wait(), 3)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.wait()
+        self._procs.clear()

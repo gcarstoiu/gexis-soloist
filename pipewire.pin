@@ -1,0 +1,13 @@
+# PipeWire and WirePlumber, carried in the package (Gexis ADR-0190 C2): the
+# player's base has no sound server, and Spotify Soloist plays only into
+# PipeWire or PulseAudio. The same builds the player's base would install
+# (Raspberry Pi OS trixie), pinned by the archives' own checksums.
+# URL SHA
+http://archive.raspberrypi.com/debian/pool/main/p/pipewire/libpipewire-0.3-0t64_1.4.2-1%2brpt5_arm64.deb SHA512:6f76bb541ef774c51a5c2d41808be0ee8edd82d79a8639bb80f1ca821c9e21b2467eae152018d27b519af7cf1e2bf49e5be2c882cc842fa9f0d9365af6dc388f
+http://archive.raspberrypi.com/debian/pool/main/p/pipewire/libpipewire-0.3-common_1.4.2-1%2brpt5_all.deb SHA512:3b2db2b0080bf8f2e6e09f0d2469e1144d228fe27521323825e00603a2c0fa065ee84d39b7da5be5121b6ae096608d305890260c1f3394c0604d6fa8f660ce50
+http://archive.raspberrypi.com/debian/pool/main/p/pipewire/libpipewire-0.3-modules_1.4.2-1%2brpt5_arm64.deb SHA512:32b05599a8f4b13d2738c5fcac03afc760d9f4300ca862c2bc74298a88bec4b258fc7e4fb0e5ab2b071bdff882cf1ff1e999462fd520a3566631787e6e8dbf12
+http://archive.raspberrypi.com/debian/pool/main/p/pipewire/libspa-0.2-modules_1.4.2-1%2brpt5_arm64.deb SHA512:9555237875edd6cafd30fe77c973a3b4f22413325d29f37a95e21a2fbec6bb6fd5418276bd00017acf7450e54ba480aa25ef3096b4caac71db5f4b65436fbf15
+http://archive.raspberrypi.com/debian/pool/main/p/pipewire/pipewire-bin_1.4.2-1%2brpt5_arm64.deb SHA512:f9b5eb9c171d111f33a410143abab35d763c59fbcc44c378d12098b3f79ab5aaec2226cb284dc15b1f350f0718f9392611e2dbbedf9fdf0c14ad878f1f73e359
+http://deb.debian.org/debian/pool/main/l/lua5.4/liblua5.4-0_5.4.7-1%2bb2_arm64.deb SHA256:56c90caee447f0c9bc9390f822cb1d8ffd37e44041c736e2d8d86040c23547d8
+http://deb.debian.org/debian/pool/main/w/wireplumber/libwireplumber-0.5-0_0.5.8-2_arm64.deb SHA256:708fc6cc892f44ca723969908ab90b174ef1850e1b09713a8892e2f4e3b5cbdc
+http://deb.debian.org/debian/pool/main/w/wireplumber/wireplumber_0.5.8-2_arm64.deb SHA256:7a53f5b2f7fdec9ad92f1b3e2e15a3b7e508ba7de015d68f294c2bafeeeab6d0
