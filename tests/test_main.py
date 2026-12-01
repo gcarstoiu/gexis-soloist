@@ -68,8 +68,28 @@ async def test_the_apps_leftover_level_is_held_back_until_the_core_hands_one():
     assert ("volume", {"value": 90, "steps": 100}) not in bridge.core.sent
     await bridge.command("set_volume", {"value": 31, "steps": 100})
     assert bridge.soloist.calls[-1] == ("volume", "31")
-    await bridge.on_event({"type": "volume_changed", "volume": 45})
-    assert bridge.core.sent[-1] == ("volume", {"value": 45, "steps": 100})
+    await bridge.on_event({"type": "volume_changed", "volume": 31})
+    assert bridge.core.sent[-1] == ("volume", {"value": 31, "steps": 100})
+    main_time = main.time.monotonic
+    try:
+        main.time.monotonic = lambda: main_time() + main.HANDED_HOLD_S + 1
+        await bridge.on_event({"type": "volume_changed", "volume": 45})
+    finally:
+        main.time.monotonic = main_time
+    assert bridge.core.sent[-1] == ("volume", {"value": 45, "steps": 100}), "after the window, the app's slider counts"
+
+
+async def test_spotifys_stored_level_after_the_handed_one_is_set_back_not_reported():
+    """sofapi, 2026-12-01: handed 29, then Spotify's servers set the device to
+    the 100 they had stored, and the core put the DAC at full."""
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    await bridge.command("set_volume", {"value": 29, "steps": 100})
+    await bridge.on_event({"type": "volume_changed", "volume": 100})
+    assert ("volume", {"value": 100, "steps": 100}) not in bridge.core.sent
+    assert bridge.soloist.calls[-1] == ("volume", "29")
 
 
 async def test_the_cores_commands_become_soloists():

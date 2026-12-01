@@ -58,6 +58,13 @@ SMALL = ("small", "medium", "default", "large", "xlarge")
 #: How long the app's leftover level is held back after an acquisition, if
 #: the core's handed level does not come first (ADR-0054 §5).
 HOLD_VOLUME_S = 3.0
+#: **How long a level the core handed is held against Spotify's own.**
+#: Found on sofapi (2026-12-01): handed 29 at an acquisition, Soloist took
+#: it, then Spotify's servers set the device back to the level they had
+#: stored for it (100) - and the core, told 100, put the DAC at full. Inside
+#: this window a different level from Soloist is that leftover: the handed
+#: one is set again and nothing is reported.
+HANDED_HOLD_S = 5.0
 POSITION_ONLY = frozenset({"position"})
 ANCHOR_S = 10.0
 #: How long nothing must play before Soloist is restarted for a new build or
@@ -149,6 +156,8 @@ class Bridge:
         self.stopped_since = time.monotonic()
         self.volume: int | None = None
         self.hold_volume_until = 0.0
+        self.handed: int | None = None
+        self.handed_until = 0.0
         self.last_meta: dict = {}
         self.sent_at = 0.0
         #: Set by the key, the build and the accounts' prefs; read by `run`.
@@ -222,10 +231,19 @@ class Bridge:
                 await self.send("release")
         elif kind == "volume_changed":
             value = event.get("volume")
-            if isinstance(value, int) and 0 <= value <= 100:
-                self.volume = value
-                if time.monotonic() >= self.hold_volume_until:
-                    await self.send("volume", value=value, steps=100)
+            if not (isinstance(value, int) and 0 <= value <= 100):
+                return
+            now = time.monotonic()
+            if self.handed is not None and now < self.handed_until and value != self.handed:
+                # Spotify's stored level arriving after the core's: the core's
+                # stands, and the leftover is not passed on.
+                logger.info("Spotify set the level back to its own; the player's handed level stands")
+                if self.soloist is not None:
+                    await self.soloist.ctl("volume", str(self.handed))
+                return
+            self.volume = value
+            if now >= self.hold_volume_until:
+                await self.send("volume", value=value, steps=100)
 
     async def _status_is(self, status) -> None:
         if not isinstance(status, str) or status == self.status:
@@ -288,6 +306,7 @@ class Bridge:
             value = round(100 * float(message.get("value", 0)) / float(steps))
             value = max(0, min(100, value))
             self.hold_volume_until = 0.0
+            self.handed, self.handed_until = value, time.monotonic() + HANDED_HOLD_S
             self.volume = value
             return await self._ctl("volume", str(value))
         raise ValueError(f"{t} is not something this plugin does")
