@@ -374,7 +374,12 @@ async def watch_updates(bridge: Bridge, restart: asyncio.Event, reasons: set,
 
 async def run(bridge: Bridge, paths: Paths) -> int:
     key = (os.environ.get("SOLOIST_API_KEY") or "").strip()
-    if not key:
+    # Test only, set in the unit by hand, never a setting: run on a key
+    # Soloist already holds (a data folder copied in), for tests on a player
+    # without anyone typing a key.
+    held = (os.environ.get("SOLOIST_TEST_HELD_KEY") == "1"
+            and (paths.data / "credentials" / "api_key").is_file())
+    if not key and not held:
         await bridge.set_available(False)
         await bridge.set_key_row("failed", error=KEY_MISSING)
         logger.info("no key yet; waiting for one (the player restarts the plugin when it is typed)")
@@ -382,7 +387,7 @@ async def run(bridge: Bridge, paths: Paths) -> int:
     build = await ensure_build(bridge)
     binary = build.binary()
     state = read_state(paths)
-    if state.get("key") != fingerprint(key):
+    if key and state.get("key") != fingerprint(key):
         if await store_key(binary, paths, key):
             state = {**state, "key": fingerprint(key), "key_state": None}
             write_state(paths, state)

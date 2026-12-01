@@ -68,7 +68,10 @@ Background: Gexis Player's ADR-0190 and Finding 161.
 python -m pytest       # the tests
 ```
 
-`SOLOIST_OUTPUT`, set in the plugin's unit, sends the sound to another ALSA
-device - a loopback, for silent tests on a player. It is not a setting.
+Two variables for tests on a player, set by hand in the plugin's unit and
+never settings: `SOLOIST_OUTPUT` sends the sound to another ALSA device (a
+loopback, so nothing is heard), and `SOLOIST_TEST_HELD_KEY=1` runs on a key
+Spotify Soloist already holds in the plugin's folder when the *Spotify key*
+row is empty.
 
 Licence: GPL-3.0-or-later. Third-party parts: `THIRD-PARTY.md`.
