@@ -18,6 +18,8 @@ def test_the_configuration_names_the_output(tmp_path):
     conf = (tmp_path / "run/conf/pipewire/pipewire.conf").read_text()
     assert 'api.alsa.path    = "output"' in conf and "@OUTPUT@" not in conf
     assert 'audio.format     = "S32LE"' in conf
+    assert "node.pause-on-idle = false" in conf, "a skip must not stop the player's loopback"
+    assert "session.suspend-timeout-seconds = 1" in conf, "and the device is still let go"
     assert (tmp_path / "run/conf/pipewire/client.conf.d/50-fixed-volume.conf").is_file()
     with pytest.raises(ValueError):
         sound.render(tmp_path / "run", 'x" injected', bundle, PKG / "conf")

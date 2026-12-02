@@ -37,6 +37,9 @@ context.objects = [
                priority.driver = 19000 node.group = pipewire.freewheel node.freewheel = true } }
     # 32-bit to the device, as Finding 161 measured it bit-exact; no dither;
     # the device let go 1 s after the music stops, so another source can open it.
+    # Kept running through a gap (a skip, a seek) rather than paused: a pause
+    # stopped the player's loopback, and the group's feeder or the equaliser's
+    # stage with it, heard as a stutter (Gexis Findings 163 and 164).
     { factory = adapter
       args = {
           factory.name     = api.alsa.pcm.sink
@@ -50,6 +53,7 @@ context.objects = [
           dither.method    = none
           dither.noise     = 0
           session.suspend-timeout-seconds = 1
+          node.pause-on-idle = false
           priority.driver  = 1000
           priority.session = 1000
       }
