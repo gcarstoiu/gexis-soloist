@@ -10,6 +10,13 @@ the phone moving playback elsewhere (`device_changed`, not active). Paused
 is not released - a paused renderer still means to play - though Soloist's
 PipeWire lets the device go a second after the music stops.
 
+**Only while this device is the account's active one.** Soloist reports the
+account's playback wherever it plays: with the account playing on another
+player its status reads `playing` and `is_active` false (sofapi and guestpi,
+2026-12-02). Taken as its own, that made this player show another's music
+and take its device in silence. So status, metadata and volume count only
+while Soloist says it is active, and nothing is paused from here otherwise.
+
 Soloist, PipeWire and WirePlumber run as this process's children; when
 Soloist ends for good the plugin ends with it, and the unit starts all of
 them again.
@@ -151,6 +158,11 @@ class Bridge:
         self.services: list[dict] = []
         self.software: dict | None = None
         self.active = False
+        #: Whether this device is the account's active one (Soloist's `is_active`).
+        self.is_active = False
+        #: The account's status as Soloist last reported it, active or not.
+        self.reported: str | None = None
+        self.last_state: dict | None = None
         self.status: str | None = None
         self.playing_since: float | None = None
         self.stopped_since = time.monotonic()
@@ -217,21 +229,31 @@ class Bridge:
         kind = event.get("type")
         if kind == "auth_state":
             await self.set_available(bool(event.get("logged_in")))
+            await self._active_is(event.get("is_active"))
         elif kind == "playback_changed":
-            await self._status_is(event.get("status"))
+            self.reported = event.get("status")
+            await self._active_is(event.get("is_active"))
+            if self.reported == "playing" and not self.is_active and self.soloist is not None:
+                # Said before Soloist says the device is its own: asked once.
+                now = await self.soloist.now()
+                if now is not None:
+                    await self._active_is(now.get("is_active"))
+            if self.is_active:
+                await self._status_is(self.reported)
         elif kind == "playback_state":
-            await self._status_is(event.get("status"))
-            await self._metadata(metadata_of(event))
-            if isinstance(event.get("volume"), int) and self.volume is None:
-                self.volume = event["volume"]
+            self.reported = event.get("status")
+            self.last_state = event
+            await self._active_is(event.get("is_active"))
+            if self.is_active:
+                await self._status_is(self.reported)
+                await self._metadata(metadata_of(event))
+                if isinstance(event.get("volume"), int) and self.volume is None:
+                    self.volume = event["volume"]
         elif kind == "device_changed":
-            if event.get("is_active") is False and self.active:
-                # The phone moved playback elsewhere: given up, nobody taking over.
-                self.active = False
-                await self.send("release")
+            await self._active_is(event.get("is_active"))
         elif kind == "volume_changed":
             value = event.get("volume")
-            if not (isinstance(value, int) and 0 <= value <= 100):
+            if not (isinstance(value, int) and 0 <= value <= 100) or not self.is_active:
                 return
             now = time.monotonic()
             if self.handed is not None and now < self.handed_until and value != self.handed:
@@ -244,6 +266,23 @@ class Bridge:
             self.volume = value
             if now >= self.hold_volume_until:
                 await self.send("volume", value=value, steps=100)
+
+    async def _active_is(self, is_active) -> None:
+        """Soloist's word on whether this device is the account's active one."""
+        if not isinstance(is_active, bool) or is_active == self.is_active:
+            return
+        self.is_active = is_active
+        if is_active:
+            if self.last_state is not None:
+                await self._metadata(metadata_of({**self.last_state, "status": self.reported}))
+            await self._status_is(self.reported)
+            return
+        # Playing elsewhere, or nowhere: given up here, nobody taking over.
+        await self._status_is("stopped")
+        await self._metadata(metadata_of({}))
+        if self.active:
+            self.active = False
+            await self.send("release")
 
     async def _status_is(self, status) -> None:
         if not isinstance(status, str) or status == self.status:
@@ -287,7 +326,8 @@ class Bridge:
             # the device go about 1.2 s later (Finding 161), inside the
             # core's 3 s.
             self.active = False
-            if self.soloist is not None:
+            if self.soloist is not None and self.is_active:
+                # Never while the account plays elsewhere: that would pause it there.
                 await self.soloist.ctl("pause")
             return True
         if t in ("signal_stop", "restart_after_release", "setting", "output"):

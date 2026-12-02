@@ -2,7 +2,7 @@
   "id": "soloist",
   "name": "Spotify Soloist",
   "kind": "renderer",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "run": "run",
   "software": "Spotify Soloist",
   "replaces": "spotify",

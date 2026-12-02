@@ -301,6 +301,21 @@ class Soloist:
             await proc.wait()
             return False
 
+    async def now(self, timeout: float = 6.0) -> dict | None:
+        """`soloist ctl now --json`: the account's playback as this Soloist
+        sees it, `is_active` saying whether it is this device's."""
+        proc = await asyncio.create_subprocess_exec(
+            str(self.binary), "ctl", "--data-dir", str(self.paths.data), "now", "--json",
+            env=self.env, cwd=str(self.binary.parent), stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL, limit=1 << 20)
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return None
+        return parse_event(out.decode(errors="replace")) if proc.returncode == 0 else None
+
     async def trace(self) -> AsyncIterator[dict]:
         """Soloist's WebSocket events, one dict each, for as long as the
         trace runs. A line is a millisecond timestamp and a JSON object."""

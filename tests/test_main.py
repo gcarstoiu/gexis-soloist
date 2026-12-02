@@ -38,12 +38,18 @@ class FakeCore:
 
 
 class FakeSoloist:
-    def __init__(self):
+    def __init__(self, is_active=True):
         self.calls = []
+        self.asked = 0
+        self.is_active = is_active
 
     async def ctl(self, *args):
         self.calls.append(args)
         return True
+
+    async def now(self):
+        self.asked += 1
+        return {"type": "playback_state", "status": "playing", "is_active": self.is_active}
 
 
 async def test_playing_acquires_once_and_moving_away_releases():
@@ -95,6 +101,7 @@ async def test_spotifys_stored_level_after_the_handed_one_is_set_back_not_report
 async def test_the_cores_commands_become_soloists():
     bridge = Bridge()
     bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "device_changed", "is_active": True})
     await bridge.command("transport", {"command": "previous"})
     await bridge.command("transport", {"command": "seek", "argument": 12.5})
     await bridge.command("transport", {"command": "repeat", "argument": "one"})
@@ -126,3 +133,59 @@ async def test_a_reconnect_says_everything_again():
     await bridge.say_all()
     kinds = [t for t, _ in bridge.core.sent]
     assert kinds == ["available", "row", "announce"]
+
+
+
+ELSEWHERE = {**STATE, "is_active": False}
+
+
+async def test_the_account_playing_on_another_player_is_not_taken_for_this_ones():
+    """sofapi and guestpi, 2026-12-02: the account played on guestpi; Soloist
+    on sofapi said `playing`, not active, and sofapi took its device in
+    silence and showed guestpi's music."""
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist(is_active=False)
+    await bridge.on_event({"type": "auth_state", "logged_in": True, "is_active": False})
+    await bridge.on_event({"type": "playback_state", **ELSEWHERE})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    await bridge.on_event({"type": "volume_changed", "volume": 70})
+    kinds = [t for t, _ in bridge.core.sent]
+    assert "acquire" not in kinds
+    assert not any(t == "metadata" and f["metadata"].get("title") for t, f in bridge.core.sent)
+    assert "volume" not in kinds
+    assert bridge.soloist.asked == 1, "a playing before the device is said active is checked once"
+    await bridge.command("release", {})
+    assert ("pause",) not in bridge.soloist.calls, "pausing here would pause the other player"
+
+
+async def test_playback_moved_here_is_taken_with_what_plays():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist(is_active=False)
+    await bridge.on_event({"type": "playback_state", **ELSEWHERE})
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    kinds = [t for t, _ in bridge.core.sent]
+    assert kinds.count("acquire") == 1
+    metas = [f["metadata"] for t, f in bridge.core.sent if t == "metadata"]
+    assert metas and metas[-1]["title"] == "A Song" and metas[-1]["transport"] == "playing"
+
+
+async def test_a_playing_said_before_the_device_is_active_is_checked_with_soloist():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist(is_active=True)
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    assert [t for t, _ in bridge.core.sent].count("acquire") == 1
+
+
+async def test_moving_away_releases_and_clears_what_plays():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "playback_state", **STATE})
+    await bridge.on_event({"type": "device_changed", "is_active": False})
+    assert bridge.core.sent[-1] == ("release", {})
+    metas = [f["metadata"] for t, f in bridge.core.sent if t == "metadata"]
+    assert metas[-1]["transport"] == "stopped" and not metas[-1].get("title")
+    assert bridge.idle_for() >= 0 and bridge.status != "playing"
