@@ -98,6 +98,12 @@ async def test_spotifys_stored_level_after_the_handed_one_is_set_back_not_report
     assert bridge.soloist.calls[-1] == ("volume", "29")
 
 
+def test_the_hold_ends_before_a_person_can_reach_the_slider():
+    """sofapi, 2026-12-02: Spotify's level 0.08-0.2 s after the hand-over,
+    the phone's slider from 1.4 s; 5 s set back a raise made at once."""
+    assert 0.2 < main.HANDED_HOLD_S < 1.4
+
+
 async def test_the_cores_commands_become_soloists():
     bridge = Bridge()
     bridge.soloist = FakeSoloist()

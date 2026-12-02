@@ -70,8 +70,10 @@ HOLD_VOLUME_S = 3.0
 #: it, then Spotify's servers set the device back to the level they had
 #: stored for it (100) - and the core, told 100, put the DAC at full. Inside
 #: this window a different level from Soloist is that leftover: the handed
-#: one is set again and nothing is reported.
-HANDED_HOLD_S = 5.0
+#: one is set again and nothing is reported. **1 s, not 5** (2026-12-02):
+#: Spotify's level came 0.08-0.2 s after the hand-over on sofapi, the
+#: phone's slider from 1.4 s on, and 5 s set back a raise made at once.
+HANDED_HOLD_S = 1.0
 POSITION_ONLY = frozenset({"position"})
 ANCHOR_S = 10.0
 #: How long nothing must play before Soloist is restarted for a new build or
