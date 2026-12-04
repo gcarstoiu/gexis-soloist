@@ -37,6 +37,11 @@ class FakeCore:
         self.sent.append((t, fields))
 
 
+class AppLevelCore(FakeCore):
+    """A core whose `welcome` says it starts us at the app's level (ADR-0193)."""
+    app_level = True
+
+
 class FakeSoloist:
     def __init__(self, is_active=True):
         self.calls = []
@@ -195,3 +200,58 @@ async def test_moving_away_releases_and_clears_what_plays():
     metas = [f["metadata"] for t, f in bridge.core.sent if t == "metadata"]
     assert metas[-1]["transport"] == "stopped" and not metas[-1].get("title")
     assert bridge.idle_for() >= 0 and bridge.status != "playing"
+
+
+async def test_on_an_older_core_acquire_carries_nothing_more():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    await bridge.on_event({"type": "volume_changed", "volume": 69})
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    assert ("acquire", {}) in bridge.core.sent
+
+
+async def test_the_apps_level_heard_just_before_the_device_became_active_goes_with_acquire():
+    """The 2 December trace: Spotify's level for the device came a second
+    before `device_changed` active, then playing."""
+    bridge = Bridge()
+    bridge.core = AppLevelCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "volume_changed", "volume": 69})
+    assert not [t for t, _ in bridge.core.sent if t == "volume"], "not ours yet: not reported"
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    assert ("acquire", {"app_volume": {"value": 69, "steps": 100}}) in bridge.core.sent
+
+
+async def test_a_level_long_before_the_device_became_active_is_not_sent():
+    """It may be another device's (ADR-0190 B14): the core waits for the next."""
+    bridge = Bridge()
+    bridge.core = AppLevelCore()
+    bridge.soloist = FakeSoloist()
+    main_time = main.time.monotonic
+    try:
+        main.time.monotonic = lambda: main_time() - main.APP_FRESH_S - 1
+        await bridge.on_event({"type": "volume_changed", "volume": 30})
+    finally:
+        main.time.monotonic = main_time
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    assert ("acquire", {}) in bridge.core.sent
+
+
+async def test_on_a_core_that_applies_it_nothing_is_held_here():
+    """ADR-0193: the core decides, so Spotify's level after the takeover goes
+    to it at once, and a level the core hands is not held against Spotify's."""
+    bridge = Bridge()
+    bridge.core = AppLevelCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    await bridge.on_event({"type": "volume_changed", "volume": 69})
+    assert bridge.core.sent[-1] == ("volume", {"value": 69, "steps": 100})
+    await bridge.command("set_volume", {"value": 60, "steps": 100})
+    assert bridge.soloist.calls[-1] == ("volume", "60")
+    await bridge.on_event({"type": "volume_changed", "volume": 69})
+    assert bridge.core.sent[-1] == ("volume", {"value": 69, "steps": 100}), "the core answers a repeat, not us"
+    assert bridge.soloist.calls[-1] == ("volume", "60"), "nothing set back here"
