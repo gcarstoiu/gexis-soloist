@@ -56,9 +56,9 @@ class Core:
         # settings whether or not it is running, so one that was down misses
         # nothing - there is no "first run" to handle.
         self.settings = answer.get("settings") or {}
-        #: The core starts us at the app's level (Gexis ADR-0193): our own
-        #: holds give way to its. An older core does not say so.
-        self.app_level = answer.get("app_level") is True
+        #: The core holds the level it hands us itself (Gexis ADR-0194): our
+        #: own holds give way to its. An older core does not say so.
+        self.start_held = answer.get("start_held") is True
         logger.info("connected; the core holds %d setting(s) for us", len(self.settings))
 
     async def send(self, message: dict) -> None:

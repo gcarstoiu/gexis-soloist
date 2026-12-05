@@ -54,9 +54,6 @@ CAPABILITIES = {
     "volume_managed": True,
     "volume_mechanism": "software_api",
     "volume_handed": True,
-    # Gexis ADR-0193: what Soloist reports at a takeover is the level Spotify
-    # keeps for this device - the phone's.
-    "app_level": True,
     "controls": ["play", "pause", "next", "previous", "seek", "shuffle", "repeat", "activate"],
 }
 
@@ -77,10 +74,10 @@ HOLD_VOLUME_S = 3.0
 #: Spotify's level came 0.08-0.2 s after the hand-over on sofapi, the
 #: phone's slider from 1.4 s on, and 5 s set back a raise made at once.
 HANDED_HOLD_S = 1.0
-#: **The app's level sent with `acquire`** (Gexis ADR-0193 C5): one Soloist
-#: reported at most this long before the device became the account's active
-#: one, or since. Spotify's level once came a second before it (2 December);
-#: an older one may be another device's (B14).
+#: **The app's level heard just before a takeover** is logged with its time
+#: (numbers only) when it came at most this long before the device became
+#: the account's active one: Spotify's level once came a second before it
+#: (2 December); an older one may be another device's (B14).
 APP_FRESH_S = 3.0
 #: How long after a takeover each level from the app is logged (numbers only).
 APP_LOG_S = 10.0
@@ -277,8 +274,8 @@ class Bridge:
             self.app_heard = (value, now)
             if not self.is_active:
                 return
-            if self.app_rule():
-                # The core decides (ADR-0193): every level goes to it, held by nobody here.
+            if self.core_holds():
+                # The core decides (ADR-0194): every level goes to it, held by nobody here.
                 self.volume = value
                 if self.took_at is not None and now - self.took_at < APP_LOG_S:
                     logger.info("the app's level %d, %.2f s after the takeover", value, now - self.took_at)
@@ -295,9 +292,9 @@ class Bridge:
             if now >= self.hold_volume_until:
                 await self.send("volume", value=value, steps=100)
 
-    def app_rule(self) -> bool:
-        """The core starts us at the app's level (ADR-0193), so we hold nothing."""
-        return self.core is not None and getattr(self.core, "app_level", False) is True
+    def core_holds(self) -> bool:
+        """The core holds the level it hands us (ADR-0194), so we hold nothing."""
+        return self.core is not None and getattr(self.core, "start_held", False) is True
 
     async def _active_is(self, is_active) -> None:
         """Soloist's word on whether this device is the account's active one."""
@@ -326,24 +323,25 @@ class Bridge:
             if not self.active:
                 self.active = True
                 self.took_at = time.monotonic()
-                if self.app_rule():
-                    await self.send("acquire", **self._app_volume())
+                if self.core_holds():
+                    self._log_app_heard()
+                    await self.send("acquire")
                     return
                 self.hold_volume_until = time.monotonic() + HOLD_VOLUME_S
                 await self.send("acquire")
         else:
             self.stopped_since = time.monotonic()
 
-    def _app_volume(self) -> dict:
-        """The app's level for this connection, for `acquire`, if Soloist has
-        said it: at most `APP_FRESH_S` before the device became active, or since."""
+    def _log_app_heard(self) -> None:
+        """The app's level at the takeover, if Soloist has said it - at most
+        `APP_FRESH_S` before the device became active, or since - logged with
+        its time, numbers only; the core hands the level playing."""
         heard, since = self.app_heard, self.active_since
         if heard is None or since is None or heard[1] < since - APP_FRESH_S:
             logger.info("the app's level not yet known at the takeover")
-            return {}
+            return
         logger.info("the app's level %d at the takeover, heard %.2f s before it",
                     heard[0], (self.took_at or heard[1]) - heard[1])
-        return {"app_volume": {"value": heard[0], "steps": 100}}
 
     async def _metadata(self, metadata: dict) -> None:
         moved = {k: v for k, v in metadata.items() if k not in POSITION_ONLY}
@@ -394,8 +392,8 @@ class Bridge:
             value = round(100 * float(message.get("value", 0)) / float(steps))
             value = max(0, min(100, value))
             self.hold_volume_until = 0.0
-            if self.app_rule():
-                # The core holds its own level against Spotify's (ADR-0193 C3).
+            if self.core_holds():
+                # The core holds its own level against Spotify's (ADR-0194).
                 self.handed, self.handed_until = None, 0.0
             else:
                 self.handed, self.handed_until = value, time.monotonic() + HANDED_HOLD_S

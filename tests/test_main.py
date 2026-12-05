@@ -37,9 +37,9 @@ class FakeCore:
         self.sent.append((t, fields))
 
 
-class AppLevelCore(FakeCore):
-    """A core whose `welcome` says it starts us at the app's level (ADR-0193)."""
-    app_level = True
+class HoldingCore(FakeCore):
+    """A core whose `welcome` says it holds the level it hands (Gexis ADR-0194)."""
+    start_held = True
 
 
 class FakeSoloist:
@@ -211,40 +211,25 @@ async def test_on_an_older_core_acquire_carries_nothing_more():
     assert ("acquire", {}) in bridge.core.sent
 
 
-async def test_the_apps_level_heard_just_before_the_device_became_active_goes_with_acquire():
-    """The 2 December trace: Spotify's level for the device came a second
-    before `device_changed` active, then playing."""
+async def test_on_a_holding_core_acquire_carries_no_level_of_the_app():
+    """ADR-0194: the level playing leads; the app's level heard just before is
+    only logged."""
     bridge = Bridge()
-    bridge.core = AppLevelCore()
+    bridge.core = HoldingCore()
     bridge.soloist = FakeSoloist()
     await bridge.on_event({"type": "volume_changed", "volume": 69})
     assert not [t for t, _ in bridge.core.sent if t == "volume"], "not ours yet: not reported"
     await bridge.on_event({"type": "device_changed", "is_active": True})
     await bridge.on_event({"type": "playback_changed", "status": "playing"})
-    assert ("acquire", {"app_volume": {"value": 69, "steps": 100}}) in bridge.core.sent
-
-
-async def test_a_level_long_before_the_device_became_active_is_not_sent():
-    """It may be another device's (ADR-0190 B14): the core waits for the next."""
-    bridge = Bridge()
-    bridge.core = AppLevelCore()
-    bridge.soloist = FakeSoloist()
-    main_time = main.time.monotonic
-    try:
-        main.time.monotonic = lambda: main_time() - main.APP_FRESH_S - 1
-        await bridge.on_event({"type": "volume_changed", "volume": 30})
-    finally:
-        main.time.monotonic = main_time
-    await bridge.on_event({"type": "device_changed", "is_active": True})
-    await bridge.on_event({"type": "playback_changed", "status": "playing"})
     assert ("acquire", {}) in bridge.core.sent
+    assert "app_level" not in main.CAPABILITIES
 
 
-async def test_on_a_core_that_applies_it_nothing_is_held_here():
-    """ADR-0193: the core decides, so Spotify's level after the takeover goes
-    to it at once, and a level the core hands is not held against Spotify's."""
+async def test_on_a_holding_core_nothing_is_held_here():
+    """ADR-0194: the core holds the level it hands, so Spotify's level after the
+    takeover goes to it at once, and nothing is set back here."""
     bridge = Bridge()
-    bridge.core = AppLevelCore()
+    bridge.core = HoldingCore()
     bridge.soloist = FakeSoloist()
     await bridge.on_event({"type": "device_changed", "is_active": True})
     await bridge.on_event({"type": "playback_changed", "status": "playing"})
@@ -253,5 +238,15 @@ async def test_on_a_core_that_applies_it_nothing_is_held_here():
     await bridge.command("set_volume", {"value": 60, "steps": 100})
     assert bridge.soloist.calls[-1] == ("volume", "60")
     await bridge.on_event({"type": "volume_changed", "volume": 69})
-    assert bridge.core.sent[-1] == ("volume", {"value": 69, "steps": 100}), "the core answers a repeat, not us"
+    assert bridge.core.sent[-1] == ("volume", {"value": 69, "steps": 100}), "the core decides, not us"
     assert bridge.soloist.calls[-1] == ("volume", "60"), "nothing set back here"
+
+
+async def test_a_core_that_only_says_app_level_gets_the_old_holds():
+    """ADR-0193's preview core said `app_level` without `start_held`: this
+    plugin no longer declares `app_level`, so to it that core is an older one."""
+    class AppLevelOnly(FakeCore):
+        app_level = True
+    bridge = Bridge()
+    bridge.core = AppLevelOnly()
+    assert not bridge.core_holds()
