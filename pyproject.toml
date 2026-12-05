@@ -1,6 +1,6 @@
 [project]
 name = "gexis-soloist"
-version = "0.1.5"
+version = "0.1.6"
 description = "Spotify Soloist as a Gexis Player plugin"
 requires-python = ">=3.11"
 # No runtime dependencies, as gexis-plexamp: the standard library only.
