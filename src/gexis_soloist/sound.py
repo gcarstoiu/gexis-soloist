@@ -17,7 +17,9 @@ import asyncio
 import logging
 import os
 import shutil
+import sys
 from pathlib import Path
+from typing import Callable
 
 logger = logging.getLogger("gexis_soloist.sound")
 
@@ -28,6 +30,9 @@ OUTPUT = "output"
 SINK = "soloist_out"
 #: PipeWire's log: warnings, and the ALSA sink's own information.
 SINK_LOG = "2,spa.alsa:3"
+#: What the relink hook (`relink-sink.lua`) says when the sink could not
+#: start: Soloist's sound waiting for an output another source holds.
+NO_START = "the sink could not start"
 
 
 def runtime() -> Path:
@@ -88,6 +93,9 @@ class Sound:
         self.run = runtime()
         self.env: dict[str, str] = {}
         self._procs: list[asyncio.subprocess.Process] = []
+        self._reader: asyncio.Future | None = None
+        #: Called when the sink could not start (Gexis ADR-0190 B19).
+        self.on_no_start: Callable[[], None] | None = None
 
     async def start(self) -> None:
         output = os.environ.get("SOLOIST_OUTPUT") or OUTPUT
@@ -111,13 +119,46 @@ class Sound:
             await asyncio.sleep(0.05)
         else:
             raise RuntimeError("PipeWire did not open its socket")
+        # WirePlumber's lines come through here, each passed on to the journal
+        # as it is: the relink hook's word that the sink could not start is
+        # Soloist's sound waiting for the output, and the plugin asks for it
+        # (Gexis ADR-0190 B19) - Soloist says `playing` only once it plays.
+        # Without JOURNAL_STREAM it never writes to the journal itself.
         wireplumber = await asyncio.create_subprocess_exec(
-            str(self.bundle / "bin/wireplumber"), env=self.env, stdin=asyncio.subprocess.DEVNULL)
+            str(self.bundle / "bin/wireplumber"),
+            env={k: v for k, v in self.env.items() if k != "JOURNAL_STREAM"},
+            stdin=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE, limit=1 << 16)
         self._procs.append(wireplumber)
+        assert wireplumber.stderr is not None
+        self._reader = asyncio.ensure_future(self.read_log(wireplumber.stderr))
         await asyncio.sleep(1.0)
         if wireplumber.returncode is not None:
             raise RuntimeError(f"WirePlumber ended at its start ({wireplumber.returncode})")
         logger.info("PipeWire and WirePlumber up, playing to %s", output)
+
+    async def read_log(self, stream: asyncio.StreamReader, out=None) -> None:
+        """Every line on to `out` (the journal) unchanged; `on_no_start` at
+        the hook's word. Read to the end whatever happens, so WirePlumber
+        never waits on a full pipe."""
+        out = out or sys.stderr
+        while True:
+            try:
+                line = await stream.readline()
+            except ValueError:
+                continue  # longer than the limit: dropped by readline, read on
+            if not line:
+                return
+            text = line.decode(errors="replace")
+            try:
+                out.write(text)
+                out.flush()
+            except (OSError, ValueError):
+                pass
+            if NO_START in text and self.on_no_start is not None:
+                try:
+                    self.on_no_start()
+                except Exception:  # noqa: BLE001 - the reading goes on
+                    logger.exception("the sink's word was not taken")
 
     def ended(self) -> int | None:
         """The exit code of the first of the two that ended, or None."""
@@ -137,3 +178,6 @@ class Sound:
                 proc.kill()
                 await proc.wait()
         self._procs.clear()
+        if self._reader is not None:
+            self._reader.cancel()
+            self._reader = None

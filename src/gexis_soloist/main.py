@@ -17,6 +17,14 @@ player its status reads `playing` and `is_active` false (sofapi and guestpi,
 and take its device in silence. So status, metadata and volume count only
 while Soloist says it is active, and nothing is paused from here otherwise.
 
+**Or when its sound is waiting for the output.** Soloist says `playing`
+only once its sound runs; with another source holding the output a fresh
+load stays `buffering` (sofapi, 2026-12-06, ADR-0190 B19). So the sink's
+failed start, said by the plugin's WirePlumber hook, asks for the device
+too - while Soloist says this device is its own, or does within
+`NO_START_FRESH_S`. `buffering` alone does not: Soloist once said it for
+two hours with no sound.
+
 Soloist, PipeWire and WirePlumber run as this process's children; when
 Soloist ends for good the plugin ends with it, and the unit starts all of
 them again.
@@ -81,6 +89,10 @@ HANDED_HOLD_S = 1.0
 APP_FRESH_S = 3.0
 #: How long after a takeover each level from the app is logged (numbers only).
 APP_LOG_S = 10.0
+#: **The sink's failed start counts this long** for a device that becomes
+#: the account's active one after it: the sink opened 0.65 s before Soloist
+#: said so on sofapi (2026-12-06); the hook says it again every 2 s at most.
+NO_START_FRESH_S = 3.0
 POSITION_ONLY = frozenset({"position"})
 ANCHOR_S = 10.0
 #: How long nothing must play before Soloist is restarted for a new build or
@@ -185,6 +197,8 @@ class Bridge:
         self.active_since: float | None = None
         #: When we last took the device.
         self.took_at: float | None = None
+        #: When the sink last could not start (ADR-0190 B19).
+        self.no_start_at: float | None = None
         self.last_meta: dict = {}
         self.sent_at = 0.0
         #: Set by the key, the build and the accounts' prefs; read by `run`.
@@ -306,6 +320,10 @@ class Bridge:
             if self.last_state is not None:
                 await self._metadata(metadata_of({**self.last_state, "status": self.reported}))
             await self._status_is(self.reported)
+            if (not self.active and self.no_start_at is not None
+                    and time.monotonic() - self.no_start_at <= NO_START_FRESH_S):
+                logger.info("Soloist's sound is waiting for the output; asking for it")
+                await self._take()
             return
         # Playing elsewhere, or nowhere: given up here, nobody taking over.
         await self._status_is("stopped")
@@ -321,16 +339,39 @@ class Bridge:
         if status == "playing":
             self.playing_since = time.monotonic()
             if not self.active:
-                self.active = True
-                self.took_at = time.monotonic()
-                if self.core_holds():
-                    self._log_app_heard()
-                    await self.send("acquire")
-                    return
-                self.hold_volume_until = time.monotonic() + HOLD_VOLUME_S
-                await self.send("acquire")
+                await self._take()
         else:
             self.stopped_since = time.monotonic()
+
+    async def _take(self) -> None:
+        """Ask the core for the device: Soloist plays, or its sound waits."""
+        self.active = True
+        self.took_at = time.monotonic()
+        if self.core_holds():
+            self._log_app_heard()
+            await self.send("acquire")
+            return
+        self.hold_volume_until = time.monotonic() + HOLD_VOLUME_S
+        await self.send("acquire")
+
+    def sink_could_not_start(self) -> None:
+        """The plugin's WirePlumber hook: the sink could not start (B19)."""
+        asyncio.ensure_future(self.output_wanted())
+
+    async def output_wanted(self) -> None:
+        """Soloist's sound is waiting for an output another source holds:
+        asked for while this device is the account's active one. Not yet
+        said: asked once, and `_active_is` takes it within `NO_START_FRESH_S`."""
+        self.no_start_at = time.monotonic()
+        if self.active:
+            return
+        if not self.is_active and self.soloist is not None:
+            now = await self.soloist.now()
+            if now is not None:
+                await self._active_is(now.get("is_active"))
+        if self.is_active and not self.active:
+            logger.info("Soloist's sound is waiting for the output; asking for it")
+            await self._take()
 
     def _log_app_heard(self) -> None:
         """The app's level at the takeover, if Soloist has said it - at most
@@ -518,6 +559,7 @@ async def run(bridge: Bridge, paths: Paths) -> int:
     crash_reports(paths, (os.environ.get("SOLOIST_CRASH_REPORTS") or "").lower() == "true")
     prepare_prefs(paths)
     sound = Sound()
+    sound.on_no_start = bridge.sink_could_not_start
     await sound.start()
     restart = asyncio.Event()
     reasons: set[str] = set()

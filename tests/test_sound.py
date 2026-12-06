@@ -1,4 +1,5 @@
 # The private PipeWire's configuration.
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -39,3 +40,52 @@ def test_children_run_on_the_bundle():
     assert env["LD_LIBRARY_PATH"] == "/pkg/pw/lib"
     assert env["PIPEWIRE_CONFIG_DIR"] == "/run/x/conf/pipewire"
     assert env["PATH"] == "/usr/bin"
+
+
+class Out:
+    def __init__(self):
+        self.text = ""
+
+    def write(self, s):
+        self.text += s
+
+    def flush(self):
+        pass
+
+
+async def test_wireplumbers_lines_pass_on_and_the_hooks_word_is_heard():
+    """ADR-0190 B19: the relink hook's line asks for the output."""
+    s = sound.Sound()
+    heard = []
+    s.on_no_start = lambda: heard.append(1)
+    stream = asyncio.StreamReader(limit=128)
+    lines = [b"I 18:01:00.1 wp-core: something else\n",
+             b"N 18:01:37.3 s-gexis ../relink-sink.lua:69:chunk: the sink could not start; its stream to be linked again\n",
+             b"x" * 200 + b"\n",
+             b"N 18:01:37.8 s-gexis ../relink-sink.lua:46:chunk: the sink could not start; its stream linked again (1)\n"]
+    for line in lines:
+        stream.feed_data(line)
+    stream.feed_eof()
+    out = Out()
+    await s.read_log(stream, out)
+    assert len(heard) == 2
+    assert out.text.startswith(lines[0].decode()) and "linked again (1)" in out.text
+
+
+async def test_a_failing_listener_does_not_stop_the_reading():
+    s = sound.Sound()
+
+    def broken():
+        raise RuntimeError("no")
+    s.on_no_start = broken
+    stream = asyncio.StreamReader()
+    stream.feed_data(b"the sink could not start\nlast\n")
+    stream.feed_eof()
+    out = Out()
+    await s.read_log(stream, out)
+    assert out.text.endswith("last\n")
+
+
+def test_the_hook_says_the_sinks_failed_start_in_the_words_read_here():
+    hook = (sound.CONF / "relink-sink.lua").read_text()
+    assert hook.count(sound.NO_START) >= 2

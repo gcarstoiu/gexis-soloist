@@ -266,3 +266,91 @@ async def test_a_release_lets_go_of_the_app_as_the_players_own_spotify_does():
     assert bridge.soloist.calls[-1] == ("deactivate",)
     await bridge.on_event({"type": "device_changed", "is_active": False})
     assert [t for t, _ in bridge.core.sent].count("release") == 0, "the core's own release is not sent back"
+
+
+def _acquires(bridge):
+    return [t for t, _ in bridge.core.sent].count("acquire")
+
+
+async def test_after_a_release_a_takeover_waiting_for_the_output_asks_for_it():
+    """sofapi, 2026-12-06 (ADR-0190 B19), the events as traced: after the
+    release's deactivate, sofapi chosen again while Lyrion played - Soloist
+    said buffering, never playing, its sound waiting for the output."""
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    assert _acquires(bridge) == 1
+    await bridge.command("release", {})
+    await bridge.on_event({"type": "device_changed", "is_active": False})
+    await bridge.on_event({"type": "playback_changed", "status": "paused"})
+    await bridge.on_event({"type": "playback_state", "status": "paused", "is_active": False})
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "buffering"})
+    await bridge.on_event({"type": "playback_state", "status": "buffering", "is_active": True})
+    assert _acquires(bridge) == 1, "buffering alone is not a takeover"
+    await bridge.output_wanted()
+    assert _acquires(bridge) == 2
+    await bridge.output_wanted()
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    assert _acquires(bridge) == 2, "asked once"
+
+
+async def test_buffering_with_no_sound_takes_nothing():
+    """15:59:28 the same day: buffering as the account's device, no sound."""
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "playback_state", "status": "paused", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "buffering"})
+    await bridge.on_event({"type": "playback_state", "status": "buffering", "is_active": True})
+    assert _acquires(bridge) == 0
+
+
+async def test_a_sink_that_could_not_start_before_the_device_is_active_counts_a_while():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist(is_active=False)
+    await bridge.output_wanted()
+    assert bridge.soloist.asked == 1 and _acquires(bridge) == 0
+    await bridge.on_event({"type": "playback_changed", "status": "buffering", "is_active": False})
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    assert _acquires(bridge) == 1
+
+
+async def test_an_old_failed_start_takes_nothing():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist(is_active=False)
+    await bridge.output_wanted()
+    bridge.no_start_at -= main.NO_START_FRESH_S + 0.5
+    await bridge.on_event({"type": "playback_changed", "status": "paused", "is_active": False})
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    assert _acquires(bridge) == 0
+
+
+async def test_the_sink_not_starting_elsewhere_or_while_held_asks_nothing():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist(is_active=False)
+    await bridge.output_wanted()
+    assert _acquires(bridge) == 0, "not this device's: nothing taken"
+    bridge.soloist.is_active = True
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "playing"})
+    assert _acquires(bridge) == 1
+    asked = bridge.soloist.asked
+    await bridge.output_wanted()
+    assert _acquires(bridge) == 1 and bridge.soloist.asked == asked
+
+
+async def test_the_hooks_word_reaches_the_bridge():
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    bridge.sink_could_not_start()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert _acquires(bridge) == 1
