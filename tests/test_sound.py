@@ -21,6 +21,12 @@ def test_the_configuration_names_the_output(tmp_path):
     assert "node.pause-on-idle = false" in conf, "a skip must not stop the player's loopback"
     assert "session.suspend-timeout-seconds = 1" in conf, "and the device is still let go"
     assert (tmp_path / "run/conf/pipewire/client.conf.d/50-fixed-volume.conf").is_file()
+    relink = (tmp_path / "run/conf/wireplumber/wireplumber.conf.d/60-relink.conf").read_text()
+    script = (PKG / "conf/relink-sink.lua").resolve()
+    assert f'name = "{script}", type = script/lua' in relink and "@SCRIPT@" not in relink
+    assert "custom.gexis-relink-sink = required" in relink, "a sink stuck in error is linked again"
+    assert 'local SINK = "soloist_out"' in script.read_text(), "the sink pipewire.conf makes"
+    assert "node.name        = soloist_out" in conf
     with pytest.raises(ValueError):
         sound.render(tmp_path / "run", 'x" injected', bundle, PKG / "conf")
 

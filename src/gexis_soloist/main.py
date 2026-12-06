@@ -101,7 +101,7 @@ KEY_SAVED = "Saved. Spotify checks it when a phone first connects."
 
 
 def hello() -> dict:
-    return {"id": ID, "kind": "renderer", "name": NAME, "release_action": "pause",
+    return {"id": ID, "kind": "renderer", "name": NAME, "release_action": "disconnect",
             "capabilities": CAPABILITIES}
 
 
@@ -368,13 +368,16 @@ class Bridge:
 
     async def command(self, t: str, message: dict):
         if t == "release":
-            # The polite stop: Soloist pauses at once and its PipeWire lets
-            # the device go about 1.2 s later (Finding 161), inside the
-            # core's 3 s.
+            # **Let go of the app, as the player's own Spotify does** (George,
+            # 2026-12-06, ADR-0190 D8): Soloist pauses and is no longer the
+            # account's device - `deactivate`, the account left paused - and
+            # its PipeWire lets the device go about 1.2 s later (Finding 161),
+            # inside the core's 3 s. Until 0.1.7 only a pause: the app went on
+            # showing this player after another source took it.
             self.active = False
             if self.soloist is not None and self.is_active:
                 # Never while the account plays elsewhere: that would pause it there.
-                await self.soloist.ctl("pause")
+                await self.soloist.ctl("deactivate")
             return True
         if t in ("signal_stop", "restart_after_release", "setting", "output"):
             # Nothing to add: the core acts on the unit itself; the rows with

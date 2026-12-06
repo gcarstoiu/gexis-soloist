@@ -1,0 +1,13 @@
+# The stream linked again when the sink could not start (relink-sink.lua).
+wireplumber.components = [
+  {
+    name = "@SCRIPT@", type = script/lua
+    provides = custom.gexis-relink-sink
+  }
+]
+
+wireplumber.profiles = {
+  main = {
+    custom.gexis-relink-sink = required
+  }
+}

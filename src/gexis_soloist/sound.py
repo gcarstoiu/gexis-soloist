@@ -46,6 +46,14 @@ def render(run: Path, output: str, bundle: Path = BUNDLE, conf: Path = CONF) -> 
     shutil.copyfile(conf / "client.conf.d-fixed-volume.conf", pw / "client.conf.d/50-fixed-volume.conf")
     shutil.copyfile(bundle / "share/wireplumber/wireplumber.conf", wp / "wireplumber.conf")
     shutil.copyfile(conf / "wireplumber.conf.d-soloist.conf", wp / "wireplumber.conf.d/50-soloist.conf")
+    # The stream linked again when the sink could not start: the output still
+    # held by the source being let go (Gexis ADR-0190 B17). Named by its path
+    # in the package.
+    script = (conf / "relink-sink.lua").resolve()
+    if any(c in str(script) for c in '"\n\\'):
+        raise ValueError("not a usable path for WirePlumber")
+    (wp / "wireplumber.conf.d/60-relink.conf").write_text(
+        (conf / "wireplumber.conf.d-relink.conf.in").read_text().replace("@SCRIPT@", str(script)))
 
 
 def environment(run: Path, bundle: Path = BUNDLE, base: dict | None = None) -> dict[str, str]:

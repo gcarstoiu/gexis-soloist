@@ -120,7 +120,7 @@ async def test_the_cores_commands_become_soloists():
     await bridge.command("activate", {})
     await bridge.command("release", {})
     assert bridge.soloist.calls == [("prev",), ("seek", "12500"), ("repeat", "track"), ("shuffle", "on"),
-                                    ("activate",), ("play",), ("pause",)]
+                                    ("activate",), ("play",), ("deactivate",)]
     with pytest.raises(ValueError):
         await bridge.command("transport", {"command": "eject"})
 
@@ -168,6 +168,7 @@ async def test_the_account_playing_on_another_player_is_not_taken_for_this_ones(
     assert bridge.soloist.asked == 1, "a playing before the device is said active is checked once"
     await bridge.command("release", {})
     assert ("pause",) not in bridge.soloist.calls, "pausing here would pause the other player"
+    assert ("deactivate",) not in bridge.soloist.calls
 
 
 async def test_playback_moved_here_is_taken_with_what_plays():
@@ -250,3 +251,18 @@ async def test_a_core_that_only_says_app_level_gets_the_old_holds():
     bridge = Bridge()
     bridge.core = AppLevelOnly()
     assert not bridge.core_holds()
+
+
+async def test_a_release_lets_go_of_the_app_as_the_players_own_spotify_does():
+    """George, 2026-12-06 (ADR-0190 D8): Lyrion took the player and the
+    Spotify app still showed it; the player's own Spotify lets go."""
+    assert main.hello()["release_action"] == "disconnect"
+    bridge = Bridge()
+    bridge.core = FakeCore()
+    bridge.soloist = FakeSoloist()
+    await bridge.on_event({"type": "device_changed", "is_active": True})
+    await bridge.on_event({"type": "playback_changed", "status": "playing", "is_active": True})
+    await bridge.command("release", {})
+    assert bridge.soloist.calls[-1] == ("deactivate",)
+    await bridge.on_event({"type": "device_changed", "is_active": False})
+    assert [t for t, _ in bridge.core.sent].count("release") == 0, "the core's own release is not sent back"
