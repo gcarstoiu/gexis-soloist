@@ -26,6 +26,8 @@ BUNDLE = PACKAGE / "pw"
 CONF = PACKAGE / "conf"
 OUTPUT = "output"
 SINK = "soloist_out"
+#: PipeWire's log: warnings, and the ALSA sink's own information.
+SINK_LOG = "2,spa.alsa:3"
 
 
 def runtime() -> Path:
@@ -94,8 +96,12 @@ class Sound:
             (self.run / stale).unlink(missing_ok=True)
         render(self.run, output, self.bundle, self.conf)
         self.env = environment(self.run, self.bundle)
+        # The sink's opens, closes and period changes in the journal (a few
+        # lines a play): a stutter can be matched to what the sink did
+        # (Gexis ADR-0190 B18).
         pipewire = await asyncio.create_subprocess_exec(
-            str(self.bundle / "bin/pipewire"), env=self.env, stdin=asyncio.subprocess.DEVNULL)
+            str(self.bundle / "bin/pipewire"), env={**self.env, "PIPEWIRE_DEBUG": SINK_LOG},
+            stdin=asyncio.subprocess.DEVNULL)
         self._procs.append(pipewire)
         for _ in range(100):
             if (self.run / "pipewire-0").exists():

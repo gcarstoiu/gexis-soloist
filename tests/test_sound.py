@@ -20,6 +20,9 @@ def test_the_configuration_names_the_output(tmp_path):
     assert 'audio.format     = "S32LE"' in conf
     assert "node.pause-on-idle = false" in conf, "a skip must not stop the player's loopback"
     assert "session.suspend-timeout-seconds = 1" in conf, "and the device is still let go"
+    for limit in ("quantum ", "min-quantum ", "max-quantum "):
+        assert f"default.clock.{limit}" in conf
+    assert conf.count("= 2048") == 3, "one period size: a change restarts the loopback (B18)"
     assert (tmp_path / "run/conf/pipewire/client.conf.d/50-fixed-volume.conf").is_file()
     relink = (tmp_path / "run/conf/wireplumber/wireplumber.conf.d/60-relink.conf").read_text()
     script = (PKG / "conf/relink-sink.lua").resolve()

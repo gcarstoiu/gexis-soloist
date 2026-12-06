@@ -6,6 +6,12 @@ context.properties = {
     core.name   = pipewire-0
     default.clock.rate          = 44100
     default.clock.allowed-rates = [ 44100 48000 ]
+    # One period size, never changed (Gexis ADR-0190 B18): a change to a
+    # larger one restarts the sink's device, and the equaliser's stage behind
+    # the player's loopback stops with it - a stutter (sofapi, 2026-12-06).
+    default.clock.quantum       = 2048
+    default.clock.min-quantum   = 2048
+    default.clock.max-quantum   = 2048
     settings.check-quantum = true
     settings.check-rate    = true
     link.max-buffers       = 16
